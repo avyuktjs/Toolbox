@@ -91,6 +91,27 @@ function networkArgs(): string[] {
   return args;
 }
 
+/**
+ * yt-dlp only auto-detects `deno` when it is on PATH. pm2 often starts with a
+ * minimal PATH, so also look in the usual per-user install location and pass
+ * the absolute path when found. YTDLP_JS_RUNTIME wins if set.
+ */
+function jsRuntimeArgs(): string[] {
+  const configured = process.env.YTDLP_JS_RUNTIME?.trim();
+  if (configured) return ["--js-runtimes", configured];
+
+  const candidates = [
+    process.env.DENO_INSTALL ? path.join(process.env.DENO_INSTALL, "bin", "deno") : null,
+    process.env.HOME ? path.join(process.env.HOME, ".deno", "bin", "deno") : null,
+    "/usr/local/bin/deno",
+    "/usr/bin/deno",
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return ["--js-runtimes", `deno:${candidate}`];
+  }
+  return [];
+}
+
 function isYouTubeUrl(raw: string): boolean {
   try {
     const host = new URL(raw).hostname.toLowerCase();
@@ -169,6 +190,7 @@ async function captureInspect(url: string): Promise<{ stdout: string; stderr: st
     "12",
     "--retries",
     "2",
+    ...jsRuntimeArgs(),
     ...networkArgs(),
   ];
   // Fallbacks are bounded: a challenged host must not turn one inspection
@@ -190,6 +212,13 @@ async function captureInspect(url: string): Promise<{ stdout: string; stderr: st
     if (last.code === 0) return last;
     if (!isRetryableYoutubeFailure(last.stderr)) return last;
     console.warn(`[toolbox] YouTube client retry: ${last.stderr.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
+  }
+  if (last.code !== 0) {
+    console.warn(
+      `[toolbox] yt-dlp inspect failed after retries: ${
+        last.stderr.split("\n").filter(Boolean).pop() ?? "unknown error"
+      }`,
+    );
   }
   if (lastError && last.code !== 0) throw lastError;
   return last;
@@ -508,6 +537,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
     "--socket-timeout", "15",
     "--retries", "3",
     "-o", template,
+    ...jsRuntimeArgs(),
     ...networkArgs(),
   ];
 
@@ -661,6 +691,11 @@ export function startDownload(jobId: string, url: string, title: string | null, 
         return;
       }
 
+      console.warn(
+        `[toolbox] yt-dlp download failed: ${
+          stderrTail.split("\n").filter(Boolean).pop() ?? "unknown error"
+        }`,
+      );
       failJob(jobId, mapExtractorError(stderrTail));
     });
   };
