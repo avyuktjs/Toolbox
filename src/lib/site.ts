@@ -1,5 +1,5 @@
 /* One source of truth for absolute URLs in metadata, sitemap and structured data. */
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://toolbox.vishaljadhav.me").replace(/\/+$/, "");
+export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://anytools.bond").replace(/\/+$/, "");
 
 export const SITE_NAME = "Toolbox";
 
