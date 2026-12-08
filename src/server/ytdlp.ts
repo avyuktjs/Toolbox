@@ -56,15 +56,34 @@ const FFPROBE = "ffprobe";
  * Operator-only network config. Never exposed through the UI.
  * YTDLP_PROXY is a proxy URL; YTDLP_COOKIES is a path to a cookies.txt file;
  * YTDLP_COOKIES_FROM_BROWSER names a local browser profile (e.g. firefox).
- * All are opt-in and only read at process start, not per request.
+ * A cookies.txt in the project root or .toolbox-tmp/ is picked up too, which
+ * makes a VPS drop-in easy. All are opt-in and only read at process start.
  */
 function networkArgs(): string[] {
   const args: string[] = [];
-  const proxy = process.env.YTDLP_PROXY?.trim();
+  // An explicit yt-dlp proxy wins; otherwise reuse the standard proxy env a
+  // VPS commonly already has configured.
+  const proxy =
+    process.env.YTDLP_PROXY?.trim() ||
+    process.env.HTTPS_PROXY?.trim() ||
+    process.env.HTTP_PROXY?.trim();
   if (proxy) args.push("--proxy", proxy);
-  const cookies = process.env.YTDLP_COOKIES?.trim();
-  if (cookies && fs.existsSync(cookies)) {
-    args.push("--cookies", cookies);
+
+  const configuredCookies = process.env.YTDLP_COOKIES?.trim();
+  const cookieCandidates = [
+    configuredCookies,
+    path.join(process.cwd(), "cookies.txt"),
+    path.join(process.cwd(), ".toolbox-tmp", "cookies.txt"),
+  ];
+  let cookieFile: string | null = null;
+  for (const candidate of cookieCandidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      cookieFile = candidate;
+      break;
+    }
+  }
+  if (cookieFile) {
+    args.push("--cookies", cookieFile);
   } else {
     const browser = process.env.YTDLP_COOKIES_FROM_BROWSER?.trim();
     if (browser) args.push("--cookies-from-browser", browser);
@@ -170,6 +189,7 @@ async function captureInspect(url: string): Promise<{ stdout: string; stderr: st
     }
     if (last.code === 0) return last;
     if (!isRetryableYoutubeFailure(last.stderr)) return last;
+    console.warn(`[toolbox] YouTube client retry: ${last.stderr.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
   }
   if (lastError && last.code !== 0) throw lastError;
   return last;
@@ -505,11 +525,20 @@ export function startDownload(jobId: string, url: string, title: string | null, 
     const container = selection.container ?? "mp4";
     const hFilter = height ? `[height<=${height}]` : "";
     if (container === "webm") {
-      baseArgs.push("-f", `bv*${hFilter}[ext=webm]+ba/b${hFilter}[ext=webm]/bv*${hFilter}+ba/b`);
+      // Prefer VP9 + Opus so the result is actually a WebM-friendly pair.
+      baseArgs.push(
+        "-f",
+        `bv*${hFilter}[vcodec^=vp9][ext=webm]+ba[ext=webm]/b${hFilter}[ext=webm]/bv*${hFilter}[ext=webm]+ba[ext=webm]/bv*${hFilter}[vcodec^=vp9]+ba/bv*${hFilter}+ba/b${hFilter}/bv*+ba/b`,
+      );
       baseArgs.push("--merge-output-format", "webm");
       expectedExt = "webm";
     } else {
-      baseArgs.push("-f", `bv*${hFilter}[ext=mp4]+ba[ext=m4a]/bv*${hFilter}[ext=mp4]+ba/b${hFilter}[ext=mp4]/b${hFilter}/bv*+ba/b`);
+      // Prefer H.264 + AAC: the UI promises "plays everywhere", and AV1/VP9
+      // in an MP4 container breaks older players and some server ffmpegs.
+      baseArgs.push(
+        "-f",
+        `bv*${hFilter}[vcodec^=avc1]+ba[ext=m4a]/bv*${hFilter}[vcodec^=avc1]+ba/b${hFilter}[ext=mp4]/bv*${hFilter}[ext=mp4]+ba[ext=m4a]/bv*${hFilter}+ba/b${hFilter}/bv*+ba/b`,
+      );
       baseArgs.push("--merge-output-format", "mp4");
       expectedExt = "mp4";
     }
@@ -617,6 +646,11 @@ export function startDownload(jobId: string, url: string, title: string | null, 
       const canRetry =
         attempt + 1 < attempts.length && isRetryableYoutubeFailure(stderrTail);
       if (canRetry) {
+        console.warn(
+          `[toolbox] yt-dlp download attempt ${attempt + 1} failed; retrying: ${
+            stderrTail.split("\n").filter(Boolean).pop() ?? "unknown error"
+          }`,
+        );
         attempt += 1;
         try {
           clearJobDir();
