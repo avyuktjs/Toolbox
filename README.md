@@ -127,6 +127,26 @@ On a small host, cap the build workers so Next doesn't eat all the RAM:
 NEXT_BUILD_WORKERS=2 npm run build
 ```
 
+A 2 GB container with no swap still cannot build this app: the build climbs past
+1.7 GB and takes the whole box down (OOM, then pm2 crash-loops because `.next`
+is half-written). Most containers are not allowed to `swapon`, so build the
+artifact somewhere else and ship it:
+
+```bash
+# on the dev machine (same commit as the server)
+rm -rf .next && NEXT_BUILD_WORKERS=2 npm run build
+tar -czf next-build.tgz --exclude='./cache' -C .next .
+
+# on the server
+pm2 stop toolbox
+rm -rf .next && mkdir .next && tar -xzf next-build.tgz -C .next
+test -f .next/BUILD_ID && pm2 start toolbox
+```
+
+Run `pm2 stop` first so the app is not restart-looping over a half-extracted
+build. Give the process a ceiling so a runaway build never repeats it:
+`pm2 restart toolbox --max-memory-restart 700M --update-env`.
+
 ## Nitty-gritty
 
 - **Local by default:** image work, PDFs, text, CSS generators and every generator on the bench run in the browser. Nothing is uploaded; the files never leave the tab.
@@ -136,7 +156,7 @@ NEXT_BUILD_WORKERS=2 npm run build
 - **No AI:** no upscaling, no "enhance", no generated filler. Every tool does a deterministic job you can verify.
 - **Limits:** 300 MB per media upload, rate-limited per IP (20/min inspect, 10/min convert/download), single-node deploys.
 - **VPS notes:** keep `yt-dlp` current (`yt-dlp -U`, or `pipx upgrade yt-dlp`) and install [Deno](https://deno.com/) — yt-dlp uses it to solve YouTube's JS challenges. Toolbox looks for Deno in `~/.deno/bin` too, or set `YTDLP_JS_RUNTIME=deno:/absolute/path/to/deno` for pm2. If YouTube still refuses a public video, the VPS IP is flagged; use `YTDLP_COOKIES` or `YTDLP_PROXY`. A recent yt-dlp plus a JS runtime fixes most “unavailable” errors that only happen on the server.
-- **Deploy notes:** the production build uses `prebuild` to copy the pdfjs worker into `public/`. Here it runs under pm2 behind a Cloudflare tunnel. When uploading prebuilt `.next` artifacts to a host, delete its existing `.next` first — Next will otherwise keep serving cached HTML from the previous build.
+- **Deploy notes:** the production build uses `prebuild` to copy the pdfjs worker into `public/`. Here it runs under pm2 behind a Cloudflare tunnel, serving on port 8788. When uploading prebuilt `.next` artifacts to a host, delete its existing `.next` first — Next will otherwise keep serving cached HTML from the previous build. If the app crash-loops with “Could not find a production build”, the copy stopped halfway: `pm2 stop toolbox`, re-extract, confirm `.next/BUILD_ID`, then start again.
 - **Search Console:** add `https://toolbox.vishaljadhav.me` as a domain property in Google Search Console, verify with the HTML file Google gives you (drop it in `public/`, or set `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` to the meta-tag token), then submit `https://toolbox.vishaljadhav.me/sitemap.xml`. `robots.txt` is generated at `/robots.txt`; canonicals, Open Graph and JSON-LD come from the root layout. Override the absolute origin with `NEXT_PUBLIC_SITE_URL` for other domains.
 
 ## Contributing
