@@ -1,16 +1,23 @@
 /** Honest translation of yt-dlp failures — no euphemisms, no fake fixes. */
 export function mapExtractorError(stderr: string): string {
-  const tail = stderr
+  const lines = stderr
     .split("\n")
     .map((line) => line.replace(/^ERROR:\s*/i, "").trim())
     .filter(Boolean);
+  // The app appends a hint line after yt-dlp's output. Peel it off first so it
+  // never masks the real error as the "last line".
+  const cookieHint = lines
+    .find((line) => line.startsWith("TOOLBOX_COOKIE_HINT:"))
+    ?.replace("TOOLBOX_COOKIE_HINT:", "")
+    .trim();
+  const tail = lines.filter((line) => !line.startsWith("TOOLBOX_COOKIE_HINT:"));
   const last = tail[tail.length - 1] ?? "";
   const text = last.toLowerCase();
+  const full = stderr.toLowerCase();
 
   // The app can tell the difference between "no cookies" and "cookies that
   // don't contain a YouTube login" — surface that instead of guessing.
-  const cookieHint = stderr.match(/TOOLBOX_COOKIE_HINT: (.+)/)?.[1]?.trim();
-  if (cookieHint && /sign in to confirm|not a bot|login_required/.test(text)) {
+  if (cookieHint && /sign in to confirm|not a bot|login_required/.test(full)) {
     return `YouTube wants a signed-in session for this server, but the cookies on the server are unusable (${cookieHint}). The host operator needs to export fresh cookies from youtube.com — a cookies.txt from any other site won't work.`;
   }
 
@@ -18,7 +25,7 @@ export function mapExtractorError(stderr: string): string {
   // Check this before anything containing "sign in" so it isn't mislabelled.
   if (
     /sign in to confirm|not a bot|use --cookies|cookies-from-browser|vpn or a proxy|proxy server|too many requests|http error 429/.test(
-      text,
+      full,
     )
   ) {
     return "YouTube blocked this server with a bot check — the video is public, but the server's IP isn't trusted. Toolbox never asks visitors for credentials; the host operator can configure a proxy or cookies, or you can try the downloader from your own machine or another public source.";

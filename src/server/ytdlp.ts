@@ -181,7 +181,7 @@ function isRetryableYoutubeFailure(stderr: string): boolean {
  */
 function youtubeCookieProblem(): string | null {
   const file = resolveCookieFile();
-  if (!file) return "no cookies configured";
+  if (!file) return null;
   try {
     const text = fs.readFileSync(file, "utf8");
     const has = (name: string) => new RegExp(`\\t${name}\\t`, "i").test(text);
@@ -516,8 +516,15 @@ export type InspectResult =
    meaningfully minute to minute, and asking twice in a row is common. */
 const INSPECT_TTL_MS = 10 * 60 * 1000;
 const INSPECT_CACHE_MAX = 100;
-const ig = globalThis as unknown as { __toolboxInspectCache?: Map<string, { media: InspectedMedia; expiresAt: number }> };
+const ig = globalThis as unknown as {
+  __toolboxInspectCache?: Map<string, { media: InspectedMedia; expiresAt: number }>;
+  __toolboxInfoCache?: Map<string, { json: string; expiresAt: number }>;
+};
 const inspectCache = (ig.__toolboxInspectCache ??= new Map());
+/* The raw `--dump-single-json` payload, kept so a download can reuse the
+   already-signed format URLs instead of asking YouTube to extract again.
+   Every extra extraction is another chance to trip the bot check. */
+const infoCache = (ig.__toolboxInfoCache ??= new Map());
 
 function cacheGet(url: string): InspectedMedia | null {
   const hit = inspectCache.get(url);
@@ -536,14 +543,32 @@ function cacheSet(url: string, media: InspectedMedia) {
   inspectCache.set(url, { media, expiresAt: Date.now() + INSPECT_TTL_MS });
 }
 
+function infoCacheGet(url: string): string | null {
+  const hit = infoCache.get(url);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    infoCache.delete(url);
+    return null;
+  }
+  return hit.json;
+}
+function infoCacheSet(url: string, json: string) {
+  if (infoCache.size >= INSPECT_CACHE_MAX) {
+    const oldest = infoCache.keys().next().value;
+    if (oldest !== undefined) infoCache.delete(oldest);
+  }
+  infoCache.set(url, { json, expiresAt: Date.now() + INSPECT_TTL_MS });
+}
+
 export async function inspectUrl(rawUrl: string): Promise<InspectResult> {
   const parsed = mediaUrlSchema.safeParse(rawUrl);
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues[0]?.message ?? "Enter a valid link." };
   }
   const url = parsed.data;
+  const cacheKey = isYouTubeUrl(url) ? videoKey(url) : url;
 
-  const cached = cacheGet(url);
+  const cached = cacheGet(cacheKey);
   if (cached) return { ok: true, media: cached };
 
   let res: { stdout: string; stderr: string; code: number | null };
@@ -562,6 +587,7 @@ export async function inspectUrl(rawUrl: string): Promise<InspectResult> {
   } catch {
     return { ok: false, message: "The source returned an unreadable response." };
   }
+  infoCacheSet(cacheKey, res.stdout);
 
   const durationSec = typeof data.duration === "number" ? data.duration : null;
   const formats = Array.isArray(data.formats) ? (data.formats as RawFormat[]) : [];
@@ -639,7 +665,7 @@ export async function inspectUrl(rawUrl: string): Promise<InspectResult> {
     if (probe) media = applyProbe(media, probe, url);
   }
 
-  cacheSet(url, media);
+  cacheSet(cacheKey, media);
   return { ok: true, media };
 }
 
@@ -649,6 +675,12 @@ export function startDownload(jobId: string, url: string, title: string | null, 
   const jobDir = path.join(/* turbopackIgnore: true */ JOBS_DIR, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
   const template = path.join(jobDir, "source.%(ext)s");
+
+  // Reuse the inspect payload while it is fresh: its signed URLs stay valid
+  // for hours, and skipping extraction avoids another bot-check roll.
+  const cachedInfo = isYouTubeUrl(url) ? infoCacheGet(videoKey(url)) : null;
+  const infoFile = cachedInfo ? path.join(jobDir, "info.json") : null;
+  if (infoFile && cachedInfo) fs.writeFileSync(infoFile, cachedInfo);
 
   const baseArgs: string[] = [
     "--no-playlist",
@@ -746,6 +778,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
 
   const finalise = () => {
     try {
+      fs.rmSync(path.join(jobDir, "info.json"), { force: true });
       const files = fs
         .readdirSync(jobDir)
         .filter((f) => !f.endsWith(".part") && !f.endsWith(".ytdl"));
@@ -777,7 +810,14 @@ export function startDownload(jobId: string, url: string, title: string | null, 
     stderrTail = "";
     stdoutRest = "";
 
-    const child = spawn(YTDLP, [...baseArgs, ...attempts[attempt], url], {
+    // Attempt 0 can run straight from the cached inspect payload. If that
+    // fails (expired URL, 403), later attempts extract fresh as usual.
+    const useInfo = attempt === 0 && infoFile !== null;
+    const clientAttempt = infoFile ? attempt - 1 : attempt;
+    const args = useInfo
+      ? [...baseArgs, "--load-info-json", infoFile]
+      : [...baseArgs, ...(attempts[clientAttempt] ?? []), url];
+    const child = spawn(YTDLP, args, {
       stdio: ["ignore", "pipe", "pipe"],
     });
     attachChild(jobId, child);
@@ -798,7 +838,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
       }
 
       const canRetry =
-        attempt + 1 < attempts.length && isRetryableYoutubeFailure(stderrTail);
+        attempt + 1 < attempts.length + (infoFile ? 1 : 0) && isRetryableYoutubeFailure(stderrTail);
       if (canRetry) {
         console.warn(
           `[toolbox] yt-dlp download attempt ${attempt + 1} failed; retrying: ${
