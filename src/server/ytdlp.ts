@@ -59,6 +59,19 @@ const FFPROBE = "ffprobe";
  * A cookies.txt in the project root or .toolbox-tmp/ is picked up too, which
  * makes a VPS drop-in easy. All are opt-in and only read at process start.
  */
+function resolveCookieFile(): string | null {
+  const configuredCookies = process.env.YTDLP_COOKIES?.trim();
+  const cookieCandidates = [
+    configuredCookies,
+    path.join(process.cwd(), "cookies.txt"),
+    path.join(process.cwd(), ".toolbox-tmp", "cookies.txt"),
+  ];
+  for (const candidate of cookieCandidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 function networkArgs(): string[] {
   const args: string[] = [];
   // An explicit yt-dlp proxy wins; otherwise reuse the standard proxy env a
@@ -69,19 +82,7 @@ function networkArgs(): string[] {
     process.env.HTTP_PROXY?.trim();
   if (proxy) args.push("--proxy", proxy);
 
-  const configuredCookies = process.env.YTDLP_COOKIES?.trim();
-  const cookieCandidates = [
-    configuredCookies,
-    path.join(process.cwd(), "cookies.txt"),
-    path.join(process.cwd(), ".toolbox-tmp", "cookies.txt"),
-  ];
-  let cookieFile: string | null = null;
-  for (const candidate of cookieCandidates) {
-    if (candidate && fs.existsSync(candidate)) {
-      cookieFile = candidate;
-      break;
-    }
-  }
+  const cookieFile = resolveCookieFile();
   if (cookieFile) {
     args.push("--cookies", cookieFile);
   } else {
@@ -129,16 +130,33 @@ function isYouTubeUrl(raw: string): boolean {
 
 /**
  * YouTube's player clients fail independently: one gets a bot challenge while
- * another still answers. These are tried in order when the default client is
- * challenged. The last one asks yt-dlp for every client it knows about.
+ * another still answers. We race a few of them instead of walking the list, so
+ * a blocked host answers in seconds instead of stacking five timeouts.
  */
-const YOUTUBE_FALLBACKS: string[][] = [
-  ["--extractor-args", "youtube:player_client=tv_embedded"],
-  ["--extractor-args", "youtube:player_client=android_vr"],
+const YOUTUBE_CLIENTS: string[][] = [
+  // visionos is the fastest client that still returns full-quality streams
+  // when the request goes out through a clean exit (measured on the VPS).
   ["--extractor-args", "youtube:player_client=visionos"],
-  ["--extractor-args", "youtube:player_client=web_embedded"],
-  ["--extractor-args", "youtube:player_client=default,all;formats=duplicate,missing_pot"],
+  [],
+  ["--extractor-args", "youtube:player_client=android_vr"],
+  ["--extractor-args", "youtube:player_client=mweb"],
+  ["--extractor-args", "youtube:player_client=web_safari"],
+  ["--extractor-args", "youtube:player_client=tv"],
 ];
+const INSPECT_CONCURRENCY = 4;
+
+/** Client that last produced formats for a video, so the download uses it too. */
+const clientCache = new Map<string, string[]>();
+
+function videoKey(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (u.hostname.endsWith("youtu.be")) return u.pathname.slice(1).split("/")[0] ?? raw;
+    return u.searchParams.get("v") ?? raw;
+  } catch {
+    return raw;
+  }
+}
 
 /** A YouTube failure that another player client might solve. */
 function isRetryableYoutubeFailure(stderr: string): boolean {
@@ -157,71 +175,174 @@ function isRetryableYoutubeFailure(stderr: string): boolean {
   );
 }
 
-function runCapture(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number | null }> {
+/**
+ * A cookie file with no YouTube login in it cannot beat a bot check. Say that
+ * in the logs and in the error, instead of blaming the video.
+ */
+function youtubeCookieProblem(): string | null {
+  const file = resolveCookieFile();
+  if (!file) return "no cookies configured";
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    const has = (name: string) => new RegExp(`\\t${name}\\t`, "i").test(text);
+    if (has("SID") || has("__Secure-1PSID") || has("__Secure-3PSID")) return null;
+    return "cookies.txt has no YouTube login (SID / __Secure-1PSID) — it looks like a different site's export";
+  } catch {
+    return null;
+  }
+}
+
+function withCookieHint(stderr: string): string {
+  const problem = youtubeCookieProblem();
+  return problem ? `${stderr}\nTOOLBOX_COOKIE_HINT: ${problem}` : stderr;
+}
+
+
+interface CaptureResult {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+}
+
+/** Spawn yt-dlp, kill it on timeout or when the race is already won. */
+function spawnCapture(args: string[], timeoutMs: number, signal?: AbortSignal): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
     const child = spawn(YTDLP, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finish(() => reject(new Error("aborted")));
+    };
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error("The source took too long to answer. Try again."));
+      child.kill("SIGKILL");
+      finish(() => reject(new Error("The source took too long to answer. Try again.")));
     }, timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code) => finish(() => resolve({ stdout, stderr, code })));
   });
 }
 
-/** Inspect a URL, retrying YouTube with other player clients when challenged. */
-async function captureInspect(url: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function runCapture(args: string[], timeoutMs: number): Promise<CaptureResult> {
+  return spawnCapture(args, timeoutMs);
+}
+
+const INSPECT_TIMEOUT_MS = 12_000;
+const INSPECT_DEADLINE_MS = 40_000;
+
+/**
+ * Inspect a URL. YouTube is raced across player clients with a small worker
+ * pool: the first client that returns a video wins, the rest are killed. A
+ * healthy host answers in one round trip; a flagged one gives up quickly
+ * instead of stacking five sequential timeouts.
+ */
+async function captureInspect(url: string): Promise<CaptureResult> {
   const baseArgs = [
     "--dump-single-json",
     "--no-playlist",
     "--skip-download",
     "--no-warnings",
     "--socket-timeout",
-    "12",
+    "8",
     "--retries",
-    "2",
+    "1",
     ...jsRuntimeArgs(),
     ...networkArgs(),
   ];
-  // Fallbacks are bounded: a challenged host must not turn one inspection
-  // into a long queue of extractor processes.
-  const deadline = Date.now() + 90_000;
-  let last = await runCapture([...baseArgs, url], 40_000);
-  if (last.code === 0 || !isYouTubeUrl(url) || !isRetryableYoutubeFailure(last.stderr)) return last;
 
-  let lastError: unknown = null;
-  for (const extra of YOUTUBE_FALLBACKS) {
-    const remaining = deadline - Date.now();
-    if (remaining < 5_000) break;
-    try {
-      last = await runCapture([...baseArgs, ...extra, url], Math.min(25_000, remaining));
-    } catch (err) {
-      lastError = err;
-      continue;
-    }
-    if (last.code === 0) return last;
-    if (!isRetryableYoutubeFailure(last.stderr)) return last;
-    console.warn(`[toolbox] YouTube client retry: ${last.stderr.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
+  if (!isYouTubeUrl(url)) return runCapture([...baseArgs, url], INSPECT_DEADLINE_MS);
+
+  const key = videoKey(url);
+  const preferred = clientCache.get(key);
+  const clients = preferred
+    ? [preferred, ...YOUTUBE_CLIENTS.filter((c) => JSON.stringify(c) !== JSON.stringify(preferred))]
+    : YOUTUBE_CLIENTS;
+  const deadline = Date.now() + INSPECT_DEADLINE_MS;
+
+  // One client first: racing from the start lets a low-quality client win the
+  // race and hand back 360p while the better one is still answering.
+  const [first, ...rest] = clients;
+  const solo = await spawnCapture([...baseArgs, ...first, url], INSPECT_TIMEOUT_MS).catch(() => null);
+  if (solo?.code === 0) {
+    clientCache.set(key, first);
+    return solo;
   }
-  if (last.code !== 0) {
-    console.warn(
-      `[toolbox] yt-dlp inspect failed after retries: ${
-        last.stderr.split("\n").filter(Boolean).pop() ?? "unknown error"
-      }`,
-    );
-  }
-  if (lastError && last.code !== 0) throw lastError;
-  return last;
+  if (solo && !isRetryableYoutubeFailure(solo.stderr)) return solo;
+
+  return raceClients(baseArgs, url, key, rest, deadline);
+}
+
+function raceClients(
+  baseArgs: string[],
+  url: string,
+  key: string,
+  clients: string[][],
+  deadline: number,
+): Promise<CaptureResult> {
+  return new Promise<CaptureResult>((resolve) => {
+    const controller = new AbortController();
+    let next = 0;
+    let running = 0;
+    let done = false;
+    let last: CaptureResult | null = null;
+
+    const finish = (result: CaptureResult) => {
+      if (done) return;
+      done = true;
+      controller.abort();
+      resolve(result);
+    };
+
+    const launch = () => {
+      if (done) return;
+      if (next >= clients.length) {
+        if (running === 0) finish(last ?? { stdout: "", stderr: "", code: 1 });
+        return;
+      }
+      if (Date.now() > deadline) {
+        if (running === 0) finish(last ?? { stdout: "", stderr: "", code: 1 });
+        return;
+      }
+      const extra = clients[next++];
+      running += 1;
+      spawnCapture([...baseArgs, ...extra, url], INSPECT_TIMEOUT_MS, controller.signal)
+        .then((result) => {
+          running -= 1;
+          if (result.code === 0) {
+            clientCache.set(key, extra);
+            finish(result);
+            return;
+          }
+          last = result;
+          if (!isRetryableYoutubeFailure(result.stderr)) {
+            finish(result);
+            return;
+          }
+          launch();
+        })
+        .catch(() => {
+          running -= 1;
+          launch();
+        });
+    };
+
+    for (let i = 0; i < INSPECT_CONCURRENCY; i += 1) launch();
+  });
 }
 
 /* ---------------- direct-file probing ---------------- */
@@ -432,7 +553,7 @@ export async function inspectUrl(rawUrl: string): Promise<InspectResult> {
     return { ok: false, message: err instanceof Error ? err.message : "Could not reach the source." };
   }
   if (res.code !== 0) {
-    return { ok: false, message: mapExtractorError(res.stderr) };
+    return { ok: false, message: mapExtractorError(withCookieHint(res.stderr)) };
   }
 
   let data: Record<string, unknown>;
@@ -574,9 +695,12 @@ export function startDownload(jobId: string, url: string, title: string | null, 
     }
   }
 
-  // Reuse the same fallback list as inspection so a format found on one
-  // player client can still be downloaded by that client.
-  const attempts: string[][] = isYouTubeUrl(url) ? [[], ...YOUTUBE_FALLBACKS] : [[]];
+  // Start with the player client that worked for inspection, then the rest.
+  const preferred = isYouTubeUrl(url) ? clientCache.get(videoKey(url)) : undefined;
+  const orderedClients = preferred
+    ? [preferred, ...YOUTUBE_CLIENTS.filter((c) => JSON.stringify(c) !== JSON.stringify(preferred))]
+    : YOUTUBE_CLIENTS;
+  const attempts: string[][] = isYouTubeUrl(url) ? orderedClients : [[]];
   let attempt = 0;
   let stderrTail = "";
   let stdoutRest = "";
@@ -696,7 +820,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
           stderrTail.split("\n").filter(Boolean).pop() ?? "unknown error"
         }`,
       );
-      failJob(jobId, mapExtractorError(stderrTail));
+      failJob(jobId, mapExtractorError(withCookieHint(stderrTail)));
     });
   };
 

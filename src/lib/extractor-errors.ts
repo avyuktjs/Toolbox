@@ -7,6 +7,13 @@ export function mapExtractorError(stderr: string): string {
   const last = tail[tail.length - 1] ?? "";
   const text = last.toLowerCase();
 
+  // The app can tell the difference between "no cookies" and "cookies that
+  // don't contain a YouTube login" — surface that instead of guessing.
+  const cookieHint = stderr.match(/TOOLBOX_COOKIE_HINT: (.+)/)?.[1]?.trim();
+  if (cookieHint && /sign in to confirm|not a bot|login_required/.test(text)) {
+    return `YouTube wants a signed-in session for this server, but the cookies on the server are unusable (${cookieHint}). The host operator needs to export fresh cookies from youtube.com — a cookies.txt from any other site won't work.`;
+  }
+
   // YouTube's bot challenge is an IP reputation problem, not a private video.
   // Check this before anything containing "sign in" so it isn't mislabelled.
   if (
