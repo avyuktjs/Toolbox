@@ -7,6 +7,7 @@ import { QueueItemCard, itemDetail, type QueueItem } from "./queue-item";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useHistoryStore } from "@/features/history/history-store";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 import type { ConvertRequest, JobSnapshot, ProbedFile } from "@/types/media";
 
 const MAX_ITEMS = 6;
@@ -17,6 +18,8 @@ const nextId = () => `item-${++clientId}-${Date.now().toString(36)}`;
 export function Converter() {
   const [items, setItems] = useState<QueueItem[]>([]);
   const historyAdd = useHistoryStore((s) => s.add);
+  const converting = items.some((item) => item.stage === "converting");
+  useLeaveGuard(converting);
 
   const patchItem = useCallback((id: string, patch: Partial<QueueItem>) => {
     setItems((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)));

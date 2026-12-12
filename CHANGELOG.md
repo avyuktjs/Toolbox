@@ -2,6 +2,25 @@
 
 Notable changes to Toolbox, most recent first.
 
+## [0.3.0] — 2026-12-12
+
+Four more local utilities and a guard for work in flight.
+
+**New tools**
+- `/color` — color converter: HEX, RGB, HSL and OKLCH, alpha included, with a live swatch
+- `/base` — number base converter: binary, octal, decimal, hex and base 36, exact BigInt maths
+- `/entities` — HTML entity encoder/decoder with minimal, named and numeric modes
+- `/json-to-ts` — JSON to TypeScript interfaces, merging array shapes and marking optional keys
+
+**Work protection**
+- Downloader and converter now warn before a tab close, reload or in-app navigation while a job is running
+- The converter also shows a "keep this tab open" note under each active job
+
+**Under the hood**
+- New pure helpers in `src/lib/color.ts`, `radix.ts`, `html-entities.ts` and `json-to-ts.ts`
+- 18 new unit tests (59 total), TypeScript target raised to ES2020 for BigInt literals
+- Shelves, footer, sitemap, README and tool counts updated to 42 tools
+
 ## [0.2.0] — 2026-11-25
 
 The big bench update: 23 new tools, five searchable shelves, and a home page

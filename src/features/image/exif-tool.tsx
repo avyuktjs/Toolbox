@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useState } from "react";
 import { Trash2, Download, Camera, Sun, MapPin, FileImage, ShieldCheck, ShieldAlert } from "lucide-react";
@@ -41,6 +42,7 @@ function gpsCoord(raw: Record<string, unknown> | null): string | null {
 export function ExifTool() {
   const [state, setState] = useState<ExifState | null>(null);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const onFiles = useCallback(async (files: File[]) => {
     const file = files[0];

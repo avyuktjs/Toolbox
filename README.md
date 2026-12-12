@@ -9,21 +9,21 @@ A growing shelf of free, instant everyday web tools. No accounts, no sign-up —
 
 ![The Toolbox home page](./docs/screenshot.png)
 
-Live at **toolbox.vishaljadhav.me**. No accounts. Media files are deleted after 15 minutes; the other 36 tools never upload anything at all.
+Live at **anytools.bond**. No accounts. Media files are deleted after 15 minutes; the other 40 tools never upload anything at all.
 
 > Work in progress — new tools land here regularly. Built by [avyuktjs](https://github.com/avyuktjs) · [vishy.dino.icu](https://vishy.dino.icu/) · [source](https://github.com/avyuktjs/Toolbox)
 
-## Five shelves, 38 tools
+## Five shelves, 42 tools
 
 Every tool lives on exactly one shelf. Each shelf has its own filter, and ⌘K / Ctrl-K finds shelves as well as tools. The full bench is still on the home page if you'd rather scroll.
 
 | Shelf | Route | What's on it |
 | --- | --- | --- |
 | MediaTools | `/mediatools` | The downloader and the FFmpeg bench — the two machines that need a server |
-| DevTools | `/devtools` | 16 tools: JSON, regex, JWT, cron, hashes, codecs, diffs and generators |
+| DevTools | `/devtools` | 18 tools: JSON, TypeScript, regex, JWT, bases, cron, hashes, codecs, diffs and generators |
 | ImageTools | `/imagetools` | 12 tools: crop, compress, redact, EXIF, palette, watermark, favicons, PDFs |
-| DesignTools | `/designtools` | Gradients, shadows, shade ladders, WCAG contrast |
-| TextTools | `/texttools` | Markdown preview, word counter, case converter, lorem |
+| DesignTools | `/designtools` | 5 tools: gradients, shadows, shade ladders, color conversion, WCAG contrast |
+| TextTools | `/texttools` | 5 tools: Markdown, word counter, case converter, HTML entities, lorem |
 
 ## What's on the bench
 
@@ -41,8 +41,10 @@ One utility per route. Everything below runs locally in your tab unless the row 
 | Route | What it does |
 | --- | --- |
 | `/json` | Validate / prettify / minify, with the exact position when it breaks |
+| `/json-to-ts` | Paste JSON, get TypeScript interfaces — nested objects, arrays and optional keys |
 | `/regex` | Pattern, flags, live highlights and capture groups — with a replace preview |
 | `/data-convert` | JSON ↔ YAML ↔ TOML ↔ CSV — round-trip safe |
+| `/base` | Binary, octal, decimal, hex and base 36 — exact BigInt conversion |
 | `/jwt` | Header, payload and expiry verdict — decoded locally, never verified |
 | `/cron` | `*/15 9-17 * * *` in plain English — plus the next five real run times |
 | `/diff` | Line diff with no dependencies |
@@ -81,6 +83,7 @@ One utility per route. Everything below runs locally in your tab unless the row 
 | `/gradient` | Linear, radial and conic — layered stops, pure CSS out |
 | `/shadow` | Layered physical shadows, insets and all — copy real CSS |
 | `/shades` | One hex → full 50–950 ladder — CSS vars, Tailwind @theme or JSON |
+| `/color` | HEX, RGB, HSL and OKLCH from any CSS color — alpha included |
 | `/contrast` | WCAG AA/AAA verdicts for any two colors |
 
 ### TextTools
@@ -90,13 +93,14 @@ One utility per route. Everything below runs locally in your tab unless the row 
 | `/markdown` | GFM preview, side by side — sanitized, copy the HTML |
 | `/word-counter` | Words, characters, sentences, lines, reading time |
 | `/case-converter` | camelCase → CONSTANT_CASE, copy any row |
+| `/entities` | Encode or decode HTML entities — named, numeric or minimal |
 | `/lorem` | Deterministic placeholder text |
 
 ### Around the bench
 
 | Route | What it does |
 | --- | --- |
-| `/` | The bench — shelves on top, all 38 tools below, filtered as you type |
+| `/` | The bench — shelves on top, all 42 tools below, filtered as you type |
 | `/history` | What you've made, kept in your browser only; entries expire when the files do |
 | `/sites` | The full index of yt-dlp-supported source sites |
 | `/faq` | The usual questions, answered honestly |
@@ -158,7 +162,7 @@ build. Give the process a ceiling so a runaway build never repeats it:
 - **Limits:** 300 MB per media upload, rate-limited per IP (20/min inspect, 10/min convert/download), single-node deploys.
 - **VPS notes:** keep `yt-dlp` current (`yt-dlp -U`, or `pipx upgrade yt-dlp`) and install [Deno](https://deno.com/) — yt-dlp uses it to solve YouTube's JS challenges. Toolbox looks for Deno in `~/.deno/bin` too, or set `YTDLP_JS_RUNTIME=deno:/absolute/path/to/deno` for pm2. If YouTube still refuses a public video, the VPS IP is flagged; use `YTDLP_COOKIES` or `YTDLP_PROXY`. A recent yt-dlp plus a JS runtime fixes most “unavailable” errors that only happen on the server.
 - **Deploy notes:** the production build uses `prebuild` to copy the pdfjs worker into `public/`. Here it runs under pm2 behind a Cloudflare tunnel, serving on port 8788. When uploading prebuilt `.next` artifacts to a host, delete its existing `.next` first — Next will otherwise keep serving cached HTML from the previous build. If the app crash-loops with “Could not find a production build”, the copy stopped halfway: `pm2 stop toolbox`, re-extract, confirm `.next/BUILD_ID`, then start again.
-- **Search Console:** add `https://toolbox.vishaljadhav.me` as a domain property in Google Search Console, verify with the HTML file Google gives you (drop it in `public/`, or set `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` to the meta-tag token), then submit `https://toolbox.vishaljadhav.me/sitemap.xml`. `robots.txt` is generated at `/robots.txt`; canonicals, Open Graph and JSON-LD come from the root layout. Override the absolute origin with `NEXT_PUBLIC_SITE_URL` for other domains.
+- **Search Console:** add `https://anytools.bond` as a domain property in Google Search Console, verify with the HTML file Google gives you (drop it in `public/`, or set `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` to the meta-tag token), then submit `https://anytools.bond/sitemap.xml`. `robots.txt` is generated at `/robots.txt`; canonicals, Open Graph and JSON-LD come from the root layout. Override the absolute origin with `NEXT_PUBLIC_SITE_URL` for other domains.
 
 ## Contributing
 

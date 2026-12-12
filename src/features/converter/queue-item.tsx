@@ -184,6 +184,9 @@ export function QueueItemCard({
                 Cancel
               </Button>
             </div>
+            <p className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-ink3">
+              Keep this tab open — leaving stops the conversion
+            </p>
           </div>
         ) : (
           <div className="space-y-3">

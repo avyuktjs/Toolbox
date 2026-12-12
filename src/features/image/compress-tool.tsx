@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useState } from "react";
 import { Download, Trash2, Gauge, Image as ImageIcon } from "lucide-react";
@@ -109,6 +110,7 @@ export function CompressTool() {
   const [alpha, setAlpha] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
   const [result, setResult] = useState<CompressResult | null>(null);
 
   const onFiles = useCallback(async (files: File[]) => {

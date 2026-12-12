@@ -43,8 +43,8 @@ export const BUNDLES: Bundle[] = [
     description:
       "JSON, regex, JWTs, cron, hashes, diffs and the rest of the developer workbench — every one local, every one free. Filter as you type.",
     toolSlugs: [
-      "/json", "/regex", "/jwt", "/data-convert",
-      "/cron", "/diff", "/lines", "/qr",
+      "/json", "/json-to-ts", "/regex", "/jwt", "/data-convert",
+      "/base", "/cron", "/diff", "/lines", "/qr",
       "/base64", "/url", "/hash", "/uuid",
       "/timestamp", "/chmod", "/slugify", "/password",
     ],
@@ -72,8 +72,8 @@ export const BUNDLES: Bundle[] = [
     eyebrow: "Toolbox — DesignTools Bundle",
     title: "Taste, compiled.",
     description:
-      "Visual CSS generators and color verdicts — gradients, layered shadows, shade ladders and WCAG contrast. No assets, just declarations.",
-    toolSlugs: ["/gradient", "/shadow", "/shades", "/contrast"],
+      "Visual CSS generators and color verdicts — gradients, shadows, shade ladders, notation conversion and WCAG contrast. No assets, just declarations.",
+    toolSlugs: ["/gradient", "/shadow", "/shades", "/color", "/contrast"],
     icon: SwatchBook,
   },
   {
@@ -83,8 +83,8 @@ export const BUNDLES: Bundle[] = [
     eyebrow: "Toolbox — TextTools Bundle",
     title: "Words, weighed.",
     description:
-      "Markdown preview, word counter, case conversion and deterministic filler — for the writing side of the workbench.",
-    toolSlugs: ["/markdown", "/word-counter", "/case-converter", "/lorem"],
+      "Markdown preview, word counter, case conversion, entity escaping and deterministic filler — for the writing side of the workbench.",
+    toolSlugs: ["/markdown", "/word-counter", "/case-converter", "/entities", "/lorem"],
     icon: PenLine,
   },
 ];

@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useMemo, useState } from "react";
 import { Trash2, FileArchive, Hexagon } from "lucide-react";
@@ -22,6 +23,7 @@ export function FaviconTool() {
   const [padTransparent, setPadTransparent] = useState(true);
   const [themeColor, setThemeColor] = useState("#ffffff");
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const buildSquare = useCallback((img: HTMLImageElement, mode: "letterbox" | "crop", bg: string, transparent: boolean) => {
     const side = mode === "letterbox" ? Math.max(img.naturalWidth, img.naturalHeight) : Math.min(img.naturalWidth, img.naturalHeight);

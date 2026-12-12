@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -47,6 +48,7 @@ export function WatermarkTool() {
   const [tiled, setTiled] = useState(false);
   const [color, setColor] = useState("#ffffff");
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   /* release object URLs on unmount / removal */

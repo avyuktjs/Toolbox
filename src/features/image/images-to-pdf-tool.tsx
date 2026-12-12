@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -41,6 +42,7 @@ export function ImagesToPdfTool() {
   const [margin, setMargin] = useState<Margin>("none");
   const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => pages.forEach((p) => URL.revokeObjectURL(p.url)), [pages]);

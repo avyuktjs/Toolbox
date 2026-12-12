@@ -6,6 +6,7 @@ import { UrlConsole } from "./url-console";
 import { Dossier } from "./dossier";
 import { selectionSummary } from "./format-selector";
 import { useJobPolling } from "@/features/shared/use-job";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 import { useHistoryStore } from "@/features/history/history-store";
 import { toast } from "sonner";
 import type { DownloadSelection, InspectedMedia } from "@/types/media";
@@ -27,6 +28,9 @@ export function Downloader() {
   const jobContextRef = useRef<{ title: string | null; detail: string }>({ title: null, detail: "" });
 
   const { job, error: pollError, cancel } = useJobPolling(jobId);
+  const jobActive =
+    Boolean(jobId) && !pollError && job?.state !== "complete" && job?.state !== "error";
+  useLeaveGuard(jobActive);
   const historyAdd = useHistoryStore((s) => s.add);
   const inspect = useCallback(async (url: string) => {
     setPhase("inspecting");

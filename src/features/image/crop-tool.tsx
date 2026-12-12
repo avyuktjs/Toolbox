@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -50,6 +51,7 @@ export function CropTool() {
   const [format, setFormat] = useState<"png" | "jpeg" | "webp">("png");
   const [quality, setQuality] = useState(90);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ handle: DragHandle; startX: number; startY: number; origin: Rect } | null>(null);

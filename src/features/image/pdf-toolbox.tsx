@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useState } from "react";
 import {
@@ -100,6 +101,7 @@ export function PdfTool() {
 function MergeTab() {
   const [entries, setEntries] = useState<PdfEntry[]>([]);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const addFiles = useCallback(async (files: File[]) => {
     for (const file of files) {
@@ -214,6 +216,7 @@ function SplitTab() {
   const [entry, setEntry] = useState<PdfEntry | null>(null);
   const [range, setRange] = useState("1-3");
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const addFiles = useCallback(async (files: File[]) => {
     const file = files[0];
@@ -322,6 +325,7 @@ function ImagesTab() {
   const [scale, setScale] = useState<2 | 3 | 4>(2);
   const [format, setFormat] = useState<"png" | "jpeg">("png");
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
   const [progress, setProgress] = useState<string | null>(null);
 
   const addFiles = useCallback(async (files: File[]) => {

@@ -6,6 +6,7 @@ import { Check, FileUp, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatBytes, sanitizeFilename } from "@/lib/format";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 import type { ProbedFile } from "@/types/media";
 import "@/components/motion/upload-box.css";
 
@@ -111,6 +112,9 @@ export function Dropzone({
   const pendingFiles = useRef(new Map<number, File>());
   const timers = useRef<number[]>([]);
   const dragging = dragDepth > 0;
+  const uploading = box.some((item) => item.status === "uploading");
+
+  useLeaveGuard(uploading);
 
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
 

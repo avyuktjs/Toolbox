@@ -1,4 +1,5 @@
 "use client";
+import { useLeaveGuard } from "@/features/shared/use-leave-guard";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Trash2, Undo2, ScanEye } from "lucide-react";
@@ -25,6 +26,7 @@ export function RedactTool() {
   const [strength, setStrength] = useState(14);
   const [draft, setDraft] = useState<Box | null>(null);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(busy);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawStart = useRef<{ x: number; y: number } | null>(null);

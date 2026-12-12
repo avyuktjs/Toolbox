@@ -6,6 +6,7 @@ import {
   Camera,
   CaseSensitive,
   Clock,
+  CodeXml,
   Columns2,
   Contrast,
   Crop,
@@ -15,6 +16,7 @@ import {
   FileCog,
   FileCode,
   FileImage,
+  FileJson2,
   FileKey2,
   FileText,
   Fingerprint,
@@ -35,6 +37,8 @@ import {
   Type,
   Blend,
   Palette,
+  Pipette,
+  Sigma,
   AlignLeft,
   type LucideIcon,
 } from "lucide-react";
@@ -71,6 +75,12 @@ export const TOOLS: Tool[] = [
     name: "JSON Formatter",
     tagline: "Validate, prettify or minify — with the error position when it breaks.",
     icon: Braces,
+  },
+  {
+    slug: "/json-to-ts",
+    name: "JSON to TypeScript",
+    tagline: "Paste a payload, get interfaces — nested objects, arrays, optional keys.",
+    icon: FileJson2,
   },
   {
     slug: "/crop",
@@ -127,6 +137,12 @@ export const TOOLS: Tool[] = [
     icon: ArrowLeftRight,
   },
   {
+    slug: "/base",
+    name: "Number Base Converter",
+    tagline: "Binary, octal, decimal, hex and base 36 — exact BigInt, no rounding.",
+    icon: Sigma,
+  },
+  {
     slug: "/cron",
     name: "Cron Explainer",
     tagline: "*/15 9-17 * * 1-5 in plain English — plus the next five real run times.",
@@ -137,6 +153,12 @@ export const TOOLS: Tool[] = [
     name: "Base64",
     tagline: "Encode and decode text both ways, UTF-8 safe.",
     icon: Binary,
+  },
+  {
+    slug: "/entities",
+    name: "HTML Entities",
+    tagline: "Escape to named or numeric entities — and decode them back.",
+    icon: CodeXml,
   },
   {
     slug: "/markdown",
@@ -233,6 +255,12 @@ export const TOOLS: Tool[] = [
     name: "Word Counter",
     tagline: "Words, characters, sentences, lines and reading time — live.",
     icon: Type,
+  },
+  {
+    slug: "/color",
+    name: "Color Converter",
+    tagline: "HEX, RGB, HSL and OKLCH — every notation for one color.",
+    icon: Pipette,
   },
   {
     slug: "/contrast",
