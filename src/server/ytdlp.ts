@@ -5,13 +5,14 @@
 
 import "server-only";
 import { spawn } from "node:child_process";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { DownloadSelection, InspectedMedia, InspectedVideoVariant } from "@/types/media";
 import { sanitizeFilename } from "@/lib/format";
 import { mapExtractorError } from "@/lib/extractor-errors";
-import { JOBS_DIR, completeJob, failJob, updateJob, attachChild, getJobSnapshot } from "./jobs";
+import { JOBS_DIR, completeJob, failJob, updateJob, attachChild, getJobSnapshot, getRunningJobCount } from "./jobs";
 
 export const mediaUrlSchema = z
   .string()
@@ -111,6 +112,101 @@ function jsRuntimeArgs(): string[] {
     if (candidate && fs.existsSync(candidate)) return ["--js-runtimes", `deno:${candidate}`];
   }
   return [];
+}
+
+/* ---------------- egress rotation ---------------- */
+
+/**
+ * Free WARP exits collect a bot challenge every few days. A fresh tunnel
+ * usually starts with a clean reputation, so when YouTube challenges us the
+ * operator can point TOOLBOX_WARP_ROTATE at a script that restarts the tunnel.
+ * We wait for the proxy port, then let the caller retry once.
+ */
+const EGRESS_ROTATE_CMD = process.env.TOOLBOX_WARP_ROTATE?.trim();
+const ROTATE_COOLDOWN_MS = 90_000;
+let lastRotateAt = 0;
+let rotatePromise: Promise<boolean> | null = null;
+
+function proxyEndpoint(): { host: string; port: number } | null {
+  const raw =
+    process.env.YTDLP_PROXY?.trim() ||
+    process.env.HTTPS_PROXY?.trim() ||
+    process.env.HTTP_PROXY?.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return { host: u.hostname, port: Number(u.port) || 1080 };
+  } catch {
+    return null;
+  }
+}
+
+function waitForPort(host: string, port: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const probe = () => {
+      const socket = net.connect({ host, port });
+      let done = false;
+      const finish = (ok: boolean) => {
+        if (done) return;
+        done = true;
+        socket.destroy();
+        if (ok || Date.now() >= deadline) {
+          resolve();
+          return;
+        }
+        setTimeout(probe, 400);
+      };
+      socket.setTimeout(1_000, () => finish(false));
+      socket.once("connect", () => finish(true));
+      socket.once("error", () => finish(false));
+    };
+    probe();
+  });
+}
+
+function rotateEgress(): Promise<boolean> {
+  if (!EGRESS_ROTATE_CMD) return Promise.resolve(false);
+  const endpoint = proxyEndpoint();
+  if (!endpoint) return Promise.resolve(false);
+  if (rotatePromise) return rotatePromise;
+  if (Date.now() - lastRotateAt < ROTATE_COOLDOWN_MS) return Promise.resolve(false);
+  lastRotateAt = Date.now();
+
+  rotatePromise = new Promise<boolean>((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(EGRESS_ROTATE_CMD, [], { stdio: "ignore" });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }, 15_000);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      waitForPort(endpoint.host, endpoint.port, 10_000).then(() =>
+        setTimeout(() => resolve(true), 1_200),
+      );
+    });
+  }).finally(() => {
+    rotatePromise = null;
+  });
+  return rotatePromise;
+}
+
+/** The login wall YouTube serves to an IP it doesn't trust. */
+function isBotCheck(stderr: string): boolean {
+  return /sign in to confirm|not a bot|login_required/i.test(stderr);
 }
 
 function isYouTubeUrl(raw: string): boolean {
@@ -283,6 +379,19 @@ async function captureInspect(url: string): Promise<CaptureResult> {
     return solo;
   }
   if (solo && !isRetryableYoutubeFailure(solo.stderr)) return solo;
+
+  // Before falling back to a client that may only offer 360p, try a fresh
+  // egress session for the good client. A rotation usually clears the wall.
+  if (solo && isBotCheck(solo.stderr) && (await rotateEgress())) {
+    const retried = await spawnCapture([...baseArgs, ...first, url], INSPECT_TIMEOUT_MS).catch(
+      () => null,
+    );
+    if (retried?.code === 0) {
+      clientCache.set(key, first);
+      return retried;
+    }
+    if (retried && !isRetryableYoutubeFailure(retried.stderr)) return retried;
+  }
 
   return raceClients(baseArgs, url, key, rest, deadline);
 }
@@ -577,6 +686,14 @@ export async function inspectUrl(rawUrl: string): Promise<InspectResult> {
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "Could not reach the source." };
   }
+  if (res.code !== 0 && isYouTubeUrl(url) && isBotCheck(res.stderr) && (await rotateEgress())) {
+    console.warn("[toolbox] YouTube bot check — rotated the egress tunnel, retrying inspect");
+    try {
+      res = await captureInspect(url);
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : "Could not reach the source." };
+    }
+  }
   if (res.code !== 0) {
     return { ok: false, message: mapExtractorError(withCookieHint(res.stderr)) };
   }
@@ -679,7 +796,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
   // Reuse the inspect payload while it is fresh: its signed URLs stay valid
   // for hours, and skipping extraction avoids another bot-check roll.
   const cachedInfo = isYouTubeUrl(url) ? infoCacheGet(videoKey(url)) : null;
-  const infoFile = cachedInfo ? path.join(jobDir, "info.json") : null;
+  let infoFile = cachedInfo ? path.join(jobDir, "info.json") : null;
   if (infoFile && cachedInfo) fs.writeFileSync(infoFile, cachedInfo);
 
   const baseArgs: string[] = [
@@ -734,6 +851,7 @@ export function startDownload(jobId: string, url: string, title: string | null, 
     : YOUTUBE_CLIENTS;
   const attempts: string[][] = isYouTubeUrl(url) ? orderedClients : [[]];
   let attempt = 0;
+  let rotatedAfterBlock = false;
   let stderrTail = "";
   let stdoutRest = "";
 
@@ -812,11 +930,11 @@ export function startDownload(jobId: string, url: string, title: string | null, 
 
     // Attempt 0 can run straight from the cached inspect payload. If that
     // fails (expired URL, 403), later attempts extract fresh as usual.
-    const useInfo = attempt === 0 && infoFile !== null;
     const clientAttempt = infoFile ? attempt - 1 : attempt;
-    const args = useInfo
-      ? [...baseArgs, "--load-info-json", infoFile]
-      : [...baseArgs, ...(attempts[clientAttempt] ?? []), url];
+    const args =
+      attempt === 0 && infoFile
+        ? [...baseArgs, "--load-info-json", infoFile]
+        : [...baseArgs, ...(attempts[clientAttempt] ?? []), url];
     const child = spawn(YTDLP, args, {
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -855,6 +973,29 @@ export function startDownload(jobId: string, url: string, title: string | null, 
         return;
       }
 
+      // Every client hit the login wall. A fresh WARP session often clears it,
+      // so rotate once and try the whole chain again with fresh URLs.
+      if (!rotatedAfterBlock && isYouTubeUrl(url) && isBotCheck(stderrTail)) {
+        rotatedAfterBlock = true;
+        console.warn("[toolbox] YouTube bot check during download — rotating egress");
+        void rotateEgress().then((rotated) => {
+          if (getJobSnapshot(jobId)?.state !== "running") return;
+          if (!rotated) {
+            failJob(jobId, mapExtractorError(withCookieHint(stderrTail)));
+            return;
+          }
+          attempt = 0;
+          infoFile = null;
+          try {
+            clearJobDir();
+          } catch {
+            /* best effort */
+          }
+          runAttempt();
+        });
+        return;
+      }
+
       console.warn(
         `[toolbox] yt-dlp download failed: ${
           stderrTail.split("\n").filter(Boolean).pop() ?? "unknown error"
@@ -866,3 +1007,52 @@ export function startDownload(jobId: string, url: string, title: string | null, 
 
   runAttempt();
 }
+
+/* ---------------- egress watchdog ---------------- */
+
+const HEALTH_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+const HEALTH_INTERVAL_MS = 5 * 60 * 1000;
+
+async function youtubeHealthy(): Promise<boolean> {
+  const res = await runCapture(
+    [
+      "--simulate",
+      "--no-warnings",
+      "--socket-timeout",
+      "8",
+      "--retries",
+      "0",
+      "--extractor-args",
+      "youtube:player_client=visionos",
+      ...jsRuntimeArgs(),
+      ...networkArgs(),
+      HEALTH_URL,
+    ],
+    20_000,
+  ).catch(() => null);
+  return Boolean(res && res.code === 0);
+}
+
+/**
+ * Keep the free egress usable without waiting for a visitor to discover a
+ * block: check YouTube every few minutes and rotate the tunnel when the IP
+ * gets challenged. One cheap request per interval, not a retry loop.
+ */
+function startEgressWatchdog() {
+  if (!EGRESS_ROTATE_CMD) return;
+  const g = globalThis as unknown as { __toolboxEgressWatchdog?: boolean };
+  if (g.__toolboxEgressWatchdog) return;
+  g.__toolboxEgressWatchdog = true;
+
+  const tick = async () => {
+    // Never pull the tunnel out from under an in-flight download.
+    if (getRunningJobCount() > 0) return;
+    if (await youtubeHealthy()) return;
+    console.warn("[toolbox] YouTube health check failed — rotating egress");
+    await rotateEgress();
+  };
+  setTimeout(() => void tick(), 90_000);
+  setInterval(() => void tick(), HEALTH_INTERVAL_MS);
+}
+
+if (process.env.NEXT_PHASE !== "phase-production-build") startEgressWatchdog();

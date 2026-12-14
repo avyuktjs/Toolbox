@@ -166,6 +166,14 @@ export function cancelJob(id: string): boolean {
   return true;
 }
 
+export function getRunningJobCount(): number {
+  let count = 0;
+  for (const job of store.jobs.values()) {
+    if (job.state === "running") count += 1;
+  }
+  return count;
+}
+
 export function getJobSnapshot(id: string): JobSnapshot | null {
   const job = store.jobs.get(id);
   return job ? toSnapshot(job) : null;
